@@ -11,6 +11,7 @@ A release is eligible only when all of these pass:
 5. `production_gate.py` through loopback and the tailnet HTTPS endpoint
 6. APK signature, version, manifest, and SHA-256 verification
 7. a physical-phone install/upgrade, wake, multi-turn, barge-in, route-change, and lock-screen test
+8. `scripts/test-emulator-nemotron.sh` with terminal post-tool speech on every retained turn
 
 CI enforces the portable portions. Physical-device acceptance remains a release
 operator gate and must never be inferred from emulator or source tests.

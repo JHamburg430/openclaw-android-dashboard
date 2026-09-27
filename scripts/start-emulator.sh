@@ -40,25 +40,37 @@ if [[ -z "$serial" ]]; then
   exit 1
 fi
 
-$ADB -s "$serial" reverse tcp:18789 tcp:18789 >/dev/null
 "$GRADLE" --no-daemon test lint assembleDebug
 $ADB -s "$serial" install -r "$APK"
 $ADB -s "$serial" shell pm grant ai.openclaw.dashboard android.permission.RECORD_AUDIO || true
 $ADB -s "$serial" shell pm grant ai.openclaw.dashboard android.permission.POST_NOTIFICATIONS || true
+# ADB restarts and APK replacement can clear reverse mappings. Establish the
+# tunnel immediately before bootstrap, and let the bootstrap helper verify it.
+$ADB -s "$serial" reverse tcp:18789 tcp:18789 >/dev/null
 node scripts/connect-emulator-dashboard.mjs "$serial"
 
 devtools_socket=""
 for _ in $(seq 1 30); do
-  devtools_socket="$($ADB -s "$serial" shell cat /proc/net/unix 2>/dev/null \
-    | awk '/@webview_devtools_remote_/ {sub(/^@/, "", $NF); print $NF; exit}' \
-    | tr -d '\r')"
+  dashboard_pid="$($ADB -s "$serial" shell pidof ai.openclaw.dashboard 2>/dev/null \
+    | awk '{print $1}' | tr -d '\r')"
+  if [[ -n "$dashboard_pid" ]]; then
+    devtools_socket="webview_devtools_remote_${dashboard_pid}"
+    $ADB -s "$serial" shell cat /proc/net/unix 2>/dev/null \
+      | grep -q "@${devtools_socket}$" || devtools_socket=""
+  fi
   [[ -n "$devtools_socket" ]] && break
   sleep 1
 done
 if [[ -n "$devtools_socket" ]]; then
   $ADB -s "$serial" forward tcp:9223 "localabstract:$devtools_socket" >/dev/null
+  if ! curl -fsS --max-time 3 http://127.0.0.1:9223/json/list \
+    | grep -q '"type": *"page"'; then
+    echo "Dashboard WebView DevTools socket has no inspectable page." >&2
+    exit 1
+  fi
 else
-  echo "Warning: WebView DevTools socket was not available; automated Talk acceptance is unavailable." >&2
+  echo "Dashboard WebView DevTools socket was not available; automated Talk acceptance is unavailable." >&2
+  exit 1
 fi
 
 echo "Android Dashboard is ready on $serial ($AVD_NAME)."

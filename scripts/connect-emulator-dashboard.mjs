@@ -6,6 +6,7 @@ const serial = process.argv[2] || "emulator-5554";
 const adb = process.env.ADB || "/home/john/.android-build/android-sdk/platform-tools/adb";
 const packageName = "ai.openclaw.dashboard";
 const localGatewayUrl = "http://127.0.0.1:18789/";
+const requestedSession = (process.env.OPENCLAW_EMULATOR_SESSION || "").trim();
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -23,6 +24,11 @@ const dashboard = JSON.parse(run("openclaw", ["dashboard", "--json", "--no-open"
 if (!dashboard.browserUrl || !dashboard.browserUrl.startsWith(localGatewayUrl)) {
   throw new Error("OpenClaw did not return a loopback browser bootstrap URL.");
 }
+
+// ADB server restarts silently discard reverse mappings. Recreate the one this
+// helper depends on instead of allowing WebView to land on "Webpage not
+// available" and reporting an unrelated authentication/bootstrap failure.
+run(adb, ["-s", serial, "reverse", "tcp:18789", "tcp:18789"]);
 
 const prefs = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
@@ -111,6 +117,50 @@ for (let attempt = 0; attempt < 40; attempt += 1) {
     outcome = { connected: true, title: value.title, href: value.href };
     break;
   }
+}
+
+if (outcome?.connected && requestedSession) {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(requestedSession)) {
+    throw new Error("OPENCLAW_EMULATOR_SESSION must be a lowercase session slug.");
+  }
+  const beforeNavigation = await cdp("Runtime.evaluate", {
+    expression: "performance.timeOrigin",
+    returnByValue: true,
+  });
+  const previousTimeOrigin = beforeNavigation.result?.result?.value || 0;
+  await cdp("Page.navigate", {
+    url: `${localGatewayUrl}chat/main/dashboard/${requestedSession}`,
+  });
+  let sessionReady = false;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const response = await cdp("Runtime.evaluate", {
+      expression: `({
+        href: location.href,
+        title: document.title,
+        body: document.body ? document.body.innerText : "",
+        readyState: document.readyState,
+        timeOrigin: performance.timeOrigin,
+        talkReady: Array.from(document.querySelectorAll("button")).some((candidate) =>
+          ["Tap to talk", "Stop voice input"].includes(candidate.getAttribute("aria-label")) &&
+          candidate.getBoundingClientRect().width > 0 &&
+          candidate.getBoundingClientRect().height > 0
+        ),
+      })`,
+      returnByValue: true,
+    });
+    const value = response.result?.result?.value;
+    if (value?.href?.includes(`/chat/main/dashboard/${requestedSession}`) &&
+        value.readyState === "complete" &&
+        value.timeOrigin > previousTimeOrigin &&
+        value.talkReady &&
+        /Talk|Sessions|Overview|Assistant/i.test(value.body || "")) {
+      outcome = { connected: true, title: value.title || outcome.title, href: value.href };
+      sessionReady = true;
+      break;
+    }
+  }
+  if (!sessionReady) throw new Error(`Control UI did not open isolated session ${requestedSession}.`);
 }
 socket.close();
 

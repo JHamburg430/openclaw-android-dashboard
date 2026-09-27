@@ -1,14 +1,39 @@
 #!/usr/bin/env node
 
 import fs from "node:fs";
+import path from "node:path";
 
 const port = Number(process.env.CDP_PORT || "9223");
 const turnTimeoutMs = Number(process.env.TURN_TIMEOUT_MS || "90000");
-const audioPath = process.argv[2];
+const inputPath = process.argv[2];
 
-if (!audioPath) {
-  throw new Error("Usage: test-emulator-talk.mjs <24kHz-mono-pcm16-file>");
+if (!inputPath) {
+  throw new Error("Usage: test-emulator-talk.mjs <24kHz-mono-pcm16-file|scenario.json>");
 }
+
+const absoluteInputPath = path.resolve(inputPath);
+const scenario = absoluteInputPath.endsWith(".json")
+  ? JSON.parse(fs.readFileSync(absoluteInputPath, "utf8"))
+  : {
+      name: "legacy two-turn retained session",
+      turns: [
+        { name: "first retained turn", audio: absoluteInputPath },
+        { name: "second retained turn", audio: absoluteInputPath },
+      ],
+    };
+if (!Array.isArray(scenario.turns) || scenario.turns.length < 2) {
+  throw new Error("An emulator Talk scenario must contain at least two turns.");
+}
+scenario.turns = scenario.turns.map((turn, index) => {
+  if (!turn || typeof turn !== "object" || typeof turn.audio !== "string") {
+    throw new Error(`Scenario turn ${index + 1} must name an audio file.`);
+  }
+  return {
+    ...turn,
+    name: turn.name || `turn ${index + 1}`,
+    audio: path.resolve(path.dirname(absoluteInputPath), turn.audio),
+  };
+});
 
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 const target = targets.find((candidate) => candidate.type === "page");
@@ -58,6 +83,7 @@ function summarizeTalkEvent(message) {
     detail: event.detail && typeof event.detail === "object" ? event.detail : null,
     markName: typeof event.name === "string" ? event.name : typeof event.markName === "string" ? event.markName : typeof detail.name === "string" ? detail.name : typeof detail.markName === "string" ? detail.markName : null,
     final: event.final === true || detail.final === true,
+    forced: event.forced === true || detail.forced === true,
     relaySessionId: payload.relaySessionId || null,
     audioBytes: audioBase64 ? Math.floor(audioBase64.length * 3 / 4) : 0,
     raw: String(event.type || "").includes("error") ? JSON.stringify(message).slice(0, 4_000) : null,
@@ -270,32 +296,32 @@ for (let attempt = 0; attempt < 3; attempt += 1) {
 }
 if (!started) throw new Error("Trusted Talk activation did not create a session");
 
-const speech = fs.readFileSync(audioPath);
 const frameBytes = 4_800;
 const silence = Buffer.alloc(frameBytes);
-const frames = [
-  ...Array.from({ length: 9 }, () => silence),
-  ...Array.from({ length: Math.ceil(speech.length / frameBytes) }, (_, index) => {
-    const frame = speech.subarray(index * frameBytes, (index + 1) * frameBytes);
-    return frame.length === frameBytes ? frame : Buffer.concat([frame, Buffer.alloc(frameBytes - frame.length)]);
-  }),
-  ...Array.from({ length: 10 }, () => silence),
-].map((frame) => frame.toString("base64"));
+
+function framesFor(audioPath) {
+  const speech = fs.readFileSync(audioPath);
+  return [
+    ...Array.from({ length: 9 }, () => silence),
+    ...Array.from({ length: Math.ceil(speech.length / frameBytes) }, (_, index) => {
+      const frame = speech.subarray(index * frameBytes, (index + 1) * frameBytes);
+      return frame.length === frameBytes ? frame : Buffer.concat([frame, Buffer.alloc(frameBytes - frame.length)]);
+    }),
+    ...Array.from({ length: 10 }, () => silence),
+  ].map((frame) => frame.toString("base64"));
+}
 
 let state = await waitFor(
   (candidate) => candidate.sessionId && candidate.events.some((event) => event.type === "session.ready"),
   "session.ready",
   45_000,
 );
-const baselineAudioCompletionCount = audioCompletionCount(state);
-const baselineUserTranscriptCount = userTranscriptCompletionCount(state);
-const baselineOutputAudioCount = outputAudioDeltaCount(state);
 await evaluate(`(() => {
   if (window.OpenClawNativeAudio?.stopCapture) window.OpenClawNativeAudio.stopCapture();
   return true;
 })()`);
 
-async function injectTurn(turn) {
+async function injectTurn(turn, frames) {
   const injection = await evaluate(`(async () => {
     const socket = window.__openclawTalkAcceptanceSocket;
     const sessionId = ${JSON.stringify(state.sessionId)};
@@ -322,26 +348,126 @@ async function injectTurn(turn) {
   return injection;
 }
 
-const firstInjection = await injectTurn(1);
-state = await waitFor(
-  (candidate) =>
-    userTranscriptCompletionCount(candidate) >= baselineUserTranscriptCount + 1 &&
-    outputAudioSettled(candidate, baselineOutputAudioCount),
-  "the first final input transcript and settled audio response",
-  turnTimeoutMs,
-);
-const firstAudioCompletionCount = audioCompletionCount(state);
-const firstUserTranscriptCount = userTranscriptCompletionCount(state);
-const firstOutputAudioCount = outputAudioDeltaCount(state);
+async function startSilencePump() {
+  const started = await evaluate(`(() => {
+    const socket = window.__openclawTalkAcceptanceSocket;
+    const sessionId = ${JSON.stringify(state.sessionId)};
+    if (!socket || socket.readyState !== WebSocket.OPEN || !sessionId) return false;
+    clearInterval(window.__openclawTalkAcceptanceSilencePump);
+    const silence = ${JSON.stringify(silence.toString("base64"))};
+    window.__openclawTalkAcceptanceSilencePump = setInterval(() => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      socket.send(JSON.stringify({
+        type: 'req',
+        id: 'emulator-silence-' + Date.now(),
+        method: 'talk.session.appendAudio',
+        params: { sessionId, audioBase64: silence, timestamp: Date.now() },
+      }));
+    }, 100);
+    return true;
+  })()`);
+  if (!started) throw new Error("Could not start paced silence while waiting for the Talk result");
+}
 
-const secondInjection = await injectTurn(2);
-state = await waitFor(
-  (candidate) =>
-    userTranscriptCompletionCount(candidate) >= firstUserTranscriptCount + 1 &&
-    outputAudioSettled(candidate, firstOutputAudioCount),
-  "the second final input transcript and settled audio response",
-  turnTimeoutMs,
-);
+async function stopSilencePump() {
+  await evaluate(`(() => {
+    clearInterval(window.__openclawTalkAcceptanceSilencePump);
+    window.__openclawTalkAcceptanceSilencePump = null;
+    return true;
+  })()`);
+}
+
+const acknowledgementPattern = /^(let me check that|one moment while i look into that)[.!]?$/i;
+const turnResults = [];
+let injectedFrames = 0;
+
+for (let turnIndex = 0; turnIndex < scenario.turns.length; turnIndex += 1) {
+  const specification = scenario.turns[turnIndex];
+  const eventBaseline = wire.events.length;
+  const requestBaseline = wire.requests.length;
+  const frames = framesFor(specification.audio);
+  const injection = await injectTurn(turnIndex + 1, frames);
+  injectedFrames += injection.frames;
+  await startSilencePump();
+  try {
+    state = await waitFor((candidate) => {
+      const events = candidate.events.slice(eventBaseline);
+      const transcriptIndex = events.findIndex((event) =>
+        (event.type === "transcript" || event.type === "transcript.done") && event.role === "user"
+      );
+      if (transcriptIndex < 0) return false;
+      const toolCallIndex = events.findIndex((event) => event.type === "tool.call");
+      if (specification.requireToolCall === true && toolCallIndex < 0) return false;
+      const toolResultIndex = events.findIndex((event, index) =>
+        index > toolCallIndex && event.type === "tool.result" && event.final
+      );
+      if (toolCallIndex >= 0 && toolResultIndex < 0) return false;
+      const answerBoundary = toolCallIndex >= 0 ? toolResultIndex : transcriptIndex;
+      const answerTextIndex = events.findIndex((event, index) =>
+        index > answerBoundary && event.type === "output.text.done" &&
+        typeof event.text === "string" && event.text.trim() && !acknowledgementPattern.test(event.text.trim())
+      );
+      const answerAudio = events.filter((event, index) =>
+        index > answerBoundary && (event.type === "audio" || event.type === "output.audio.delta")
+      );
+      const answerCompletion = events.findIndex((event, index) =>
+        index > answerBoundary && (event.type === "mark" || event.type === "output.audio.done")
+      );
+      return answerTextIndex >= 0 && answerAudio.length > 0 &&
+        (answerCompletion >= 0 || Date.now() - answerAudio.at(-1).at >= 3_000);
+    }, `${specification.name}: terminal answer after any tool result`, turnTimeoutMs);
+  } finally {
+    await stopSilencePump();
+  }
+
+  const events = state.events.slice(eventBaseline);
+  const transcriptEvent = events.find((event) =>
+    (event.type === "transcript" || event.type === "transcript.done") && event.role === "user"
+  );
+  const toolCallIndex = events.findIndex((event) => event.type === "tool.call");
+  const toolResultIndex = events.findIndex((event, index) =>
+    index > toolCallIndex && event.type === "tool.result" && event.final
+  );
+  const answerBoundary = toolCallIndex >= 0 ? toolResultIndex : events.indexOf(transcriptEvent);
+  const answerEvent = events.find((event, index) =>
+    index > answerBoundary && event.type === "output.text.done" &&
+    typeof event.text === "string" && event.text.trim() && !acknowledgementPattern.test(event.text.trim())
+  );
+  const transcript = transcriptEvent?.text || transcriptEvent?.transcript || "";
+  const answer = answerEvent?.text || answerEvent?.transcript || "";
+  const toolCall = toolCallIndex >= 0 ? events[toolCallIndex] : null;
+  for (const expected of specification.transcriptIncludes || []) {
+    if (!transcript.toLowerCase().includes(String(expected).toLowerCase())) {
+      throw new Error(`${specification.name}: transcript ${JSON.stringify(transcript)} did not include ${JSON.stringify(expected)}`);
+    }
+  }
+  for (const forbidden of specification.assistantExcludes || []) {
+    if (answer.toLowerCase().includes(String(forbidden).toLowerCase())) {
+      throw new Error(`${specification.name}: answer unexpectedly included ${JSON.stringify(forbidden)}: ${JSON.stringify(answer)}`);
+    }
+  }
+  for (const expected of specification.assistantIncludes || []) {
+    if (!answer.toLowerCase().includes(String(expected).toLowerCase())) {
+      throw new Error(`${specification.name}: answer ${JSON.stringify(answer)} did not include ${JSON.stringify(expected)}`);
+    }
+  }
+  if (specification.requireToolCall === true && toolCall?.forced === true && specification.allowForcedToolCall !== true) {
+    throw new Error(`${specification.name}: relied on the 200 ms forced-consult fallback instead of a native provider tool call`);
+  }
+  turnResults.push({
+    name: specification.name,
+    transcript,
+    answer,
+    toolCalls: events.filter((event) => event.type === "tool.call").length,
+    forcedToolCalls: events.filter((event) => event.type === "tool.call" && event.forced).length,
+    toolResults: events.filter((event) => event.type === "tool.result").length,
+    terminalToolResults: events.filter((event) => event.type === "tool.result" && event.final).length,
+    acknowledgementReplies: events.filter((event) => event.type === "output.text.done" && acknowledgementPattern.test(event.text || "")).length,
+    audioCompletions: events.filter((event) => event.type === "mark" || event.type === "output.audio.done").length,
+    outputAudioEvents: events.filter((event) => event.type === "audio" || event.type === "output.audio.delta").length,
+    requests: wire.requests.length - requestBaseline,
+  });
+}
 await new Promise((resolve) => setTimeout(resolve, 2_000));
 state = wire;
 
@@ -359,22 +485,31 @@ const failedAppendResponses = state.responses.filter((response) => {
   return request?.method === "talk.session.appendAudio" && !response.ok;
 });
 const socketReadyState = await evaluate("window.__openclawTalkAcceptanceSocket?.readyState ?? null");
+const turnPassed = (turn, specification) =>
+  Boolean(turn.answer) &&
+  turn.outputAudioEvents > 0 &&
+  (specification.expectedToolCalls === undefined || turn.toolCalls === specification.expectedToolCalls) &&
+  (specification.expectedForcedToolCalls === undefined || turn.forcedToolCalls === specification.expectedForcedToolCalls) &&
+  (specification.expectedToolResults === undefined || turn.toolResults === specification.expectedToolResults) &&
+  (specification.expectedTerminalToolResults === undefined || turn.terminalToolResults === specification.expectedTerminalToolResults) &&
+  (specification.expectedAcknowledgementReplies === undefined || turn.acknowledgementReplies === specification.expectedAcknowledgementReplies) &&
+  (specification.expectedAudioCompletions === undefined || turn.audioCompletions === specification.expectedAudioCompletions);
 const result = {
   passed:
-    userTranscripts.length >= firstUserTranscriptCount + 1 &&
-    outputAudioDeltaCount(state) > firstOutputAudioCount &&
+    turnResults.length === scenario.turns.length &&
+    turnResults.every((turn, index) => turnPassed(turn, scenario.turns[index])) &&
     state.closes.length === 0 &&
     buttonLabel === "Stop voice input" &&
     failedAppendResponses.length === 0,
   sessionId: state.sessionId,
-  firstAudioCompletionCount,
+  scenario: scenario.name || path.basename(absoluteInputPath),
+  turns: turnResults,
   finalAudioCompletionCount: audioCompletions.length,
-  firstUserTranscriptCount,
   finalUserTranscriptCount: userTranscripts.length,
   userTranscripts: userTranscripts.map((event) => event.text || event.transcript).filter(Boolean),
   assistantTranscripts: assistantTranscripts.map((event) => event.text || event.transcript).filter(Boolean),
   outputAudioEvents: outputAudioDeltaCount(state),
-  injectedFrames: firstInjection.frames + secondInjection.frames,
+  injectedFrames,
   appendRequests: appendRequests.length,
   failedAppendResponses: failedAppendResponses.length,
   closes: state.closes,

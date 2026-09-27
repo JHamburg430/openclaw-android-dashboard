@@ -138,3 +138,17 @@ responses in one still-open Talk session, with no failed audio appends or
 WebSocket closure. Emulator results are a pre-release regression gate;
 hardware-specific behavior still requires the physical-phone acceptance listed
 in `PRODUCTION.md`.
+
+For the Nemotron release gate, run the scenario wrapper after the emulator is
+ready:
+
+```sh
+scripts/test-emulator-nemotron.sh
+```
+
+It creates deterministic offline speech fixtures, opens an isolated Dashboard
+session, asks for the live Gateway session inventory, follows up with “What are
+they working on?”, and requires each turn's non-acknowledgement answer to arrive
+after its terminal tool result. This catches acknowledgement loops, dropped
+post-tool audio, stale/corrupt test sessions, duplicate consults, failed audio
+appends, and retained-session disconnects.
