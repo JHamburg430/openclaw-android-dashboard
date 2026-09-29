@@ -1,7 +1,6 @@
 [Unit]
 Description=OpenClaw Nemotron Live Conversation Control
-After=network-online.target openclaw-gateway.service openclaw-nemo-voicechat.service
-Wants=openclaw-nemo-voicechat.service
+After=network-online.target openclaw-gateway.service
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
