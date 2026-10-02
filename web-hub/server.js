@@ -18,6 +18,7 @@ const APPS = Object.freeze([
   { id: "contacts", name: "Contacts", description: "Search and inspect the synchronized contact database.", publicPort: 8446, localPort: 8503 },
   { id: "monitor", name: "Monitor", description: "Gateway health, services, jobs, nodes, and recent activity.", publicPort: 8447, localPort: 8501 },
   { id: "manuals-rag", name: "Manuals RAG", description: "Search manuals and ask source-grounded technical questions.", publicPort: 8448, localPort: 8601 },
+  { id: "assistant-ops", name: "Assistant Ops", description: "Review assistant users, errors, and evaluation results.", publicPort: 8450, localPort: 8799 },
 ]);
 
 const STATIC_FILES = Object.freeze({
