@@ -5,7 +5,16 @@ const root = await (await fetch(`${base}/`)).text();
 assert.match(root, /Nemotron Control/);
 assert.match(root, /data-action="provider-restart"/);
 assert.match(root, /data-test="relay-tests"/);
-assert.match(await (await fetch(`${base}/nemotron.js`)).text(), /api\/nemotron\/status/);
+const script = await (await fetch(`${base}/nemotron.js`)).text();
+assert.match(script, /api\/nemotron\/status/);
+for (const [state, detail] of [
+  ["providerState", "providerDetail"], ["gatewayState", "gatewayDetail"],
+  ["talkState", "talkDetail"], ["legacyState", "legacyDetail"],
+]) {
+  assert.match(root, new RegExp(`id="${state}"`));
+  assert.match(root, new RegExp(`id="${detail}"`));
+  assert.match(script, new RegExp(`setCard\\('${state}','${detail}'`));
+}
 assert.match(await (await fetch(`${base}/nemotron.css`)).text(), /\.card/);
 
 const status = await (await fetch(`${base}/api/nemotron/status`)).json();
