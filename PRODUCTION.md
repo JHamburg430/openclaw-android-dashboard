@@ -53,3 +53,20 @@ Audio capture is explicit opt-in. Recordings and debug bundles are owner-only,
 quota-bound, and expired automatically. The in-app delete control removes all
 retained microphone captures after confirmation. Validate retention and deletion
 tests whenever storage layout changes.
+
+## Speech-recognition GPU recovery
+
+When CUDA speech-recognition startup fails, Live Conversation continues with
+CPU-int8 recognition and checks available memory on its configured CUDA device
+every 60 seconds. CUDA device ordinals can differ from `nvidia-smi` indexes;
+the probe respects the service's CUDA-visible device mapping.
+
+Recovery prepares and warms a separate GPU recognizer while CPU recognition
+continues, then swaps it in between transcriptions. Insufficient memory or a
+failed GPU warmup leaves the working CPU recognizer in place for a later retry.
+Explicitly selecting CPU in Settings disables automatic GPU recovery.
+
+This is a server-side change: installed Android clients need no APK upgrade.
+Verify the ASR backend/recovery fields in `/health`, the service recovery logs,
+and the production gate after deployment. Phone microphone/playback acceptance
+is separate from server-side recovery verification.

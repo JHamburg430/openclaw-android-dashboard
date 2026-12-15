@@ -10,9 +10,10 @@ const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 8789);
 const ROOT = __dirname;
 const REQUEST_TIMEOUT_MS = 1800;
+const OPENCLAW_GATEWAY_URL = (process.env.OPENCLAW_GATEWAY_URL || "https://67.205.152.154").replace(/\/+$/, "");
 
 const APPS = Object.freeze([
-  { id: "control-ui", name: "Control UI", description: "Chat, agents, sessions, nodes, settings, and dashboards.", publicPort: 443, localPort: 18789 },
+  { id: "control-ui", name: "OpenClaw Gateway", description: "Chat, agents, sessions, nodes, settings, and dashboards.", publicUrl: OPENCLAW_GATEWAY_URL, probeUrl: OPENCLAW_GATEWAY_URL },
   { id: "live-conversation", name: "Live Conversation", description: "Hands-free voice conversations with Jarvis.", publicPort: 8443, localPort: 8790 },
   { id: "teams-help", name: "Teams Help", description: "Review collaboration records and supporting evidence.", publicPort: 8445, localPort: 8504 },
   { id: "contacts", name: "Contacts", description: "Search and inspect the synchronized contact database.", publicPort: 8446, localPort: 8503 },
@@ -43,6 +44,25 @@ function writeJson(response, status, body) {
 }
 
 function probe(app) {
+  if (app.probeUrl) {
+    const started = Date.now();
+    return fetch(app.probeUrl, {
+      method: "GET",
+      redirect: "manual",
+      headers: { "User-Agent": "OpenClaw-Web-Hub/1.0" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }).then((response) => ({
+      id: app.id,
+      online: response.status > 0,
+      status: response.status,
+      latencyMs: Date.now() - started,
+    })).catch(() => ({
+      id: app.id,
+      online: false,
+      status: 0,
+      latencyMs: Date.now() - started,
+    }));
+  }
   const started = Date.now();
   return new Promise((resolve) => {
     const request = http.get({

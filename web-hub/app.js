@@ -18,8 +18,9 @@ const APPEARANCE = {
   "manuals-rag": { color: "gold", kicker: "KNOWLEDGE" },
 };
 
-function appUrl(publicPort) {
-  const port = Number(publicPort) === 443 ? "" : `:${publicPort}`;
+function appUrl(app) {
+  if (app.publicUrl) return app.publicUrl.endsWith("/") ? app.publicUrl : `${app.publicUrl}/`;
+  const port = Number(app.publicPort) === 443 ? "" : `:${app.publicPort}`;
   return `https://${location.hostname}${port}/`;
 }
 
@@ -30,7 +31,7 @@ function renderCard(app, status) {
     ? `Online · ${status.latencyMs} ms`
     : "Unavailable";
   return `
-    <a class="app-card ${appearance.color}" href="${appUrl(app.publicPort)}" data-app="${app.id}">
+    <a class="app-card ${appearance.color}" href="${appUrl(app)}" data-app="${app.id}">
       <div class="card-top">
         <span class="app-icon">${ICONS[app.id] || ""}</span>
         <span class="state ${state}"><span></span>${detail}</span>

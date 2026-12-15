@@ -17,7 +17,7 @@ read-only service availability checks. It does not proxy application data.
 
 | Public HTTPS port | Loopback target | Application |
 | --- | --- | --- |
-| 443 | OpenClaw-managed | Control UI |
+| 443 | DigitalOcean gateway | OpenClaw Gateway |
 | 8443 | 8790 | Live Conversation |
 | 8444 | 8789 | Web Hub |
 | 8445 | 8504 | Teams Help |
@@ -25,5 +25,8 @@ read-only service availability checks. It does not proxy application data.
 | 8447 | 8501 | Monitor |
 | 8448 | 8601 | Manuals RAG |
 
-The launcher derives all links from the browser's current MagicDNS hostname.
-Do not use Tailscale Funnel for these private applications.
+The OpenClaw Gateway link is pinned to the DigitalOcean gateway at
+`https://67.205.152.154` by default. Set `OPENCLAW_GATEWAY_URL` on the hub
+service if the managed gateway address changes. The other launcher links are
+derived from the browser's current MagicDNS hostname. Do not use Tailscale
+Funnel for these private applications.

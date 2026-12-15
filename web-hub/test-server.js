@@ -7,7 +7,12 @@ const { spawn } = require("node:child_process");
 
 const PORT = 18798;
 const child = spawn(process.execPath, [require.resolve("./server.js")], {
-  env: { ...process.env, HOST: "127.0.0.1", PORT: String(PORT) },
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(PORT),
+      OPENCLAW_GATEWAY_URL: `http://127.0.0.1:${PORT}`,
+    },
   stdio: ["ignore", "pipe", "inherit"],
 });
 
@@ -37,10 +42,14 @@ async function waitForServer() {
     const apps = await fetch(`http://127.0.0.1:${PORT}/api/apps`);
     assert.equal(apps.status, 200);
     const payload = await apps.json();
-    assert.equal(payload.apps.length, 6);
-    assert.equal(payload.statuses.length, 6);
+    assert.equal(payload.apps.length, 7);
+    assert.equal(payload.statuses.length, 7);
     assert.equal(payload.apps.some((app) => Object.hasOwn(app, "localPort")), false);
-    assert.deepEqual(payload.apps.map((app) => app.publicPort), [443, 8443, 8445, 8446, 8447, 8448]);
+    assert.deepEqual(payload.apps.filter((app) => app.publicPort).map((app) => app.publicPort), [8443, 8445, 8446, 8447, 8448, 8450]);
+    const gateway = payload.apps.find((app) => app.id === "control-ui");
+    assert.equal(gateway.name, "OpenClaw Gateway");
+    assert.equal(gateway.publicUrl, `http://127.0.0.1:${PORT}`);
+    assert.equal(payload.statuses.find((status) => status.id === "control-ui").online, true);
 
     const missing = await fetch(`http://127.0.0.1:${PORT}/missing`);
     assert.equal(missing.status, 404);
