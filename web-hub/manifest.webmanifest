@@ -1,0 +1,12 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+{
+  "name": "The Hub",
+  "short_name": "The Hub",
+  "description": "Private launcher for John's connected applications",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#07111f"
+}
