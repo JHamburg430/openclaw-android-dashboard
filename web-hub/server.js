@@ -1,3 +1,6 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
 #!/usr/bin/env node
 
 "use strict";
@@ -49,7 +52,7 @@ function probe(app) {
     return fetch(app.probeUrl, {
       method: "GET",
       redirect: "manual",
-      headers: { "User-Agent": "OpenClaw-Web-Hub/1.0" },
+      headers: { "User-Agent": "The-Hub/1.0" },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     }).then((response) => ({
       id: app.id,
@@ -70,7 +73,7 @@ function probe(app) {
       port: app.localPort,
       path: "/",
       timeout: REQUEST_TIMEOUT_MS,
-      headers: { "User-Agent": "OpenClaw-Web-Hub/1.0" },
+      headers: { "User-Agent": "The-Hub/1.0" },
     }, (response) => {
       response.resume();
       resolve({
@@ -94,7 +97,7 @@ async function handle(request, response) {
   const url = new URL(request.url || "/", "http://localhost");
 
   if (request.method === "GET" && url.pathname === "/health") {
-    writeJson(response, 200, { ok: true, app: "openclaw-web-hub" });
+    writeJson(response, 200, { ok: true, app: "the-hub" });
     return;
   }
 
@@ -129,7 +132,7 @@ const server = http.createServer((request, response) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`OpenClaw Web Hub listening on http://${HOST}:${PORT}`);
+  console.log(`The Hub listening on http://${HOST}:${PORT}`);
 });
 
 function shutdown(signal) {
