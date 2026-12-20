@@ -1,7 +1,10 @@
-# OpenClaw Web Hub
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+# The Hub
 
-A dependency-free, loopback-only launcher for the web-capable applications in
-the Android Dashboard app drawer. Tailscale Serve supplies private HTTPS ingress.
+A dependency-free, loopback-only launcher for John's connected web applications.
+Tailscale Serve supplies private HTTPS ingress.
 
 ## Local service
 
