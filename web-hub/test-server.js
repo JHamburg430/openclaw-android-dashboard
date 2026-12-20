@@ -1,3 +1,6 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
 #!/usr/bin/env node
 
 "use strict";
@@ -32,11 +35,11 @@ async function waitForServer() {
     await waitForServer();
     const health = await fetch(`http://127.0.0.1:${PORT}/health`);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { ok: true, app: "openclaw-web-hub" });
+    assert.deepEqual(await health.json(), { ok: true, app: "the-hub" });
 
     const index = await fetch(`http://127.0.0.1:${PORT}/`);
     assert.equal(index.status, 200);
-    assert.match(await index.text(), /OpenClaw Hub/);
+    assert.match(await index.text(), /The Hub/);
     assert.match(index.headers.get("content-security-policy"), /default-src 'self'/);
 
     const apps = await fetch(`http://127.0.0.1:${PORT}/api/apps`);
