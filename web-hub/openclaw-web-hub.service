@@ -1,5 +1,8 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
 [Unit]
-Description=OpenClaw Web Hub
+Description=The Hub
 After=network-online.target
 Wants=network-online.target
 
